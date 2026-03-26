@@ -1,0 +1,256 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: userId (uid)
+    // Fields:
+    //   - uid: string (required) - Unique identifier
+    //   - displayName: string (optional) - User's name
+    //   - email: string (required) - User's email
+    //   - photoURL: string (optional) - User's profile picture
+    //   - role: string (required, enum: ['admin', 'user']) - User's role
+    //   - createdAt: timestamp (required) - Account creation time
+    //
+    // Collection: products
+    // Document ID: productId
+    // Fields:
+    //   - name: string (required) - Product name
+    //   - description: string (required) - Product description
+    //   - price: number (required) - Product price
+    //   - category: string (required) - Product category
+    //   - image: string (required) - Product image URL
+    //   - stock: int (required) - Available stock
+    //
+    // Collection: categories
+    // Document ID: categoryId
+    // Fields:
+    //   - name: string (required) - Category name
+    //
+    // Collection: orders
+    // Document ID: orderId
+    // Fields:
+    //   - userId: string (required) - Reference to the user
+    //   - userEmail: string (required) - User's email
+    //   - items: list (required) - List of items (productId, quantity, price, vendorId)
+    //   - vendorIds: list (required) - List of vendor UIDs involved in the order
+    //   - total: number (required) - Total order amount
+    //   - status: string (required, enum: ['pending', 'verified', 'shipped', 'delivered', 'cancelled', 'refunded'])
+    //   - createdAt: timestamp (required) - Order placement time
+    //
+    // Collection: users/{userId}/wishlist
+    // Document ID: productId
+    // Fields:
+    //   - addedAt: string (required) - When added
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        ((request.auth.token.email_verified == true && 
+          (request.auth.token.email == "odananegero@gmail.com" || 
+           request.auth.token.email == "odanegero430@gmail.com")) ||
+         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'));
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidMedia(url) {
+      return url is string && (url.matches("^https://.*") || url.matches("^http://.*") || url.matches("^data:.*"));
+    }
+
+    function isValidUrl(url) {
+      return url is string && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(['uid', 'displayName', 'email', 'photoURL', 'role', 'facebookUrl', 'createdAt', 'vendorInfo']) &&
+             data.uid is string && data.uid.size() > 0 && data.uid.size() < 128 &&
+             data.email is string && data.email.size() < 256 && isValidEmail(data.email) &&
+             data.role in ['admin', 'user', 'vendor'] &&
+             (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() < 100)) &&
+             (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() < 2000)) &&
+             (!('facebookUrl' in data) || data.facebookUrl == null || (isValidUrl(data.facebookUrl) && data.facebookUrl.size() < 2000)) &&
+             (!('vendorInfo' in data) || (
+               data.vendorInfo is map &&
+               data.vendorInfo.storeName is string &&
+               data.vendorInfo.description is string &&
+               data.vendorInfo.phone is string &&
+               data.vendorInfo.isApproved is bool &&
+               (!('commission' in data.vendorInfo) || data.vendorInfo.commission is number)
+             )) &&
+             data.createdAt is string && data.createdAt.size() < 64;
+    }
+
+    function isValidProduct(data) {
+      return hasOnlyAllowedFields(['name', 'description', 'price', 'category', 'image', 'images', 'videoUrl', 'videos', 'stock', 'rating', 'numReviews', 'vendorId', 'vendorName']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 200 &&
+             data.description is string && data.description.size() < 2000 &&
+             data.price is number && data.price >= 0 &&
+             data.category is string &&
+             isValidMedia(data.image) &&
+             (!('images' in data) || data.images is list) &&
+             (!('videoUrl' in data) || data.videoUrl == "" || isValidMedia(data.videoUrl)) &&
+             (!('videos' in data) || data.videos is list) &&
+             data.stock is number && data.stock >= 0 &&
+             data.rating is number && data.numReviews is number &&
+             (!('vendorId' in data) || data.vendorId is string) &&
+             (!('vendorName' in data) || data.vendorName is string);
+    }
+
+    function isValidCartItem(item) {
+      return item is map &&
+             item.keys().hasAll(['productId', 'quantity', 'addedAt']) &&
+             (!('id' in item) || item.id is string) &&
+             item.productId is string &&
+             item.quantity is number && item.quantity > 0 &&
+             item.addedAt is timestamp &&
+             (!('product' in item) || item.product is map);
+    }
+
+    function isValidOrder(data) {
+      return hasOnlyAllowedFields(['userId', 'userEmail', 'items', 'vendorIds', 'subtotal', 'shippingFee', 'shippingType', 'city', 'total', 'depositAmount', 'paidAmount', 'remainingAmount', 'paymentMethod', 'status', 'paymentScreenshot', 'createdAt', 'isOriginalVerified', 'verificationMessage']) &&
+             data.userId is string && data.userId.size() > 0 &&
+             data.userEmail is string && isValidEmail(data.userEmail) &&
+             data.items is list &&
+             data.vendorIds is list &&
+             data.total is number && data.total >= 0 &&
+             data.depositAmount is number && data.depositAmount >= 0 &&
+             (!('paidAmount' in data) || data.paidAmount is number) &&
+             (!('remainingAmount' in data) || data.remainingAmount is number) &&
+             (!('paymentMethod' in data) || data.paymentMethod is string) &&
+             data.status in ['pending', 'verified', 'shipped', 'delivered', 'cancelled', 'refunded'] &&
+             data.createdAt is timestamp &&
+             (!('subtotal' in data) || data.subtotal is number) &&
+             (!('shippingFee' in data) || data.shippingFee is number) &&
+             (!('shippingType' in data) || data.shippingType in ['in-addis', 'out-addis']) &&
+             (!('city' in data) || data.city is string) &&
+             (!('paymentScreenshot' in data) || data.paymentScreenshot is string) &&
+             (!('isOriginalVerified' in data) || data.isOriginalVerified is bool) &&
+             (!('verificationMessage' in data) || data.verificationMessage is string);
+    }
+
+    function isValidWishlistItem(data) {
+      return hasOnlyAllowedFields(['addedAt']) &&
+             data.addedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return hasOnlyAllowedFields(['productId', 'userId', 'userName', 'userPhoto', 'rating', 'comment', 'createdAt']) &&
+             data.productId is string && data.userId is string &&
+             data.userName is string && data.userName.size() < 100 &&
+             (!('userPhoto' in data) || data.userPhoto == null || (data.userPhoto is string && data.userPhoto.size() < 2000)) &&
+             data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+             data.comment is string && data.comment.size() < 1000 &&
+             data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isAuthenticated() && isValidUser(request.resource.data) && 
+                      (isOwner(userId) && (request.resource.data.role == 'user' || (request.resource.data.role == 'admin' && request.auth.token.email_verified == true && (request.auth.token.email == "odananegero@gmail.com" || request.auth.token.email == "odanegero430@gmail.com"))) || isAdmin());
+      allow update: if isAuthenticated() && isValidUser(request.resource.data) && 
+                      (isAdmin() || 
+                       (isOwner(userId) && 
+                        request.resource.data.role == resource.data.role &&
+                        (
+                          // Case 1: No vendorInfo before and after (regular user update)
+                          (!('vendorInfo' in resource.data) && !('vendorInfo' in request.resource.data)) ||
+                          // Case 2: Applying for vendor (creating vendorInfo)
+                          (!('vendorInfo' in resource.data) && 'vendorInfo' in request.resource.data && 
+                           request.resource.data.vendorInfo.isApproved == false &&
+                           request.resource.data.vendorInfo.commission == 10) ||
+                          // Case 3: Already a vendor (updating other fields)
+                          (('vendorInfo' in resource.data) && ('vendorInfo' in request.resource.data) &&
+                           request.resource.data.vendorInfo.isApproved == resource.data.vendorInfo.isApproved &&
+                           request.resource.data.vendorInfo.commission == resource.data.vendorInfo.commission)
+                        )
+                       )
+                      );
+      
+      match /cart/{cartItemId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidCartItem(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      match /wishlist/{productId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidWishlistItem(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    match /products/{productId} {
+      allow read: if true;
+      allow create: if isAdmin() || (isAuthenticated() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'vendor' && request.resource.data.vendorId == request.auth.uid);
+      allow update: if isAdmin() || (isAuthenticated() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'vendor' && resource.data.vendorId == request.auth.uid && request.resource.data.vendorId == request.auth.uid);
+      allow delete: if isAdmin() || (isAuthenticated() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'vendor' && resource.data.vendorId == request.auth.uid);
+
+      match /reviews/{reviewId} {
+        allow read: if true;
+        allow create: if isAuthenticated() && isValidReview(request.resource.data) && request.resource.data.userId == request.auth.uid;
+        allow update, delete: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      }
+    }
+
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow read: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin() || (request.auth.uid in resource.data.vendorIds));
+      allow create: if isAuthenticated() && isValidOrder(request.resource.data) && request.resource.data.userId == request.auth.uid;
+      allow update: if isAdmin() || (isAuthenticated() && (request.auth.uid in resource.data.vendorIds) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
+      allow delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated(); // Allow system or other users to notify (e.g. on order)
+      allow update: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin()) && 
+                      (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) || isAdmin());
+      allow delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}

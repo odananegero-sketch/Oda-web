@@ -1,0 +1,131 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile information",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Unique identifier for the user" },
+        "displayName": { "type": "string", "description": "User's display name" },
+        "email": { "type": "string", "format": "email", "description": "User's email address" },
+        "photoURL": { "type": "string", "description": "User's profile picture URL" },
+        "role": { "type": "string", "enum": ["admin", "user", "vendor"], "description": "User's role in the system" },
+        "vendorInfo": {
+          "type": "object",
+          "properties": {
+            "storeName": { "type": "string" },
+            "description": { "type": "string" },
+            "phone": { "type": "string" },
+            "isApproved": { "type": "boolean" },
+            "commission": { "type": "number" }
+          }
+        },
+        "facebookUrl": { "type": "string", "description": "User's Facebook profile URL" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Account creation timestamp" }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Product listed for sale",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique identifier for the product" },
+        "name": { "type": "string", "description": "Product name" },
+        "description": { "type": "string", "description": "Product description" },
+        "price": { "type": "number", "description": "Product price in ETB" },
+        "category": { "type": "string", "description": "Product category" },
+        "image": { "type": "string", "description": "Product image URL" },
+        "images": { "type": "array", "items": { "type": "string" }, "description": "Additional product image URLs" },
+        "videoUrl": { "type": "string", "description": "Product video URL" },
+        "videos": { "type": "array", "items": { "type": "string" }, "description": "Additional product video URLs" },
+        "stock": { "type": "integer", "description": "Available stock" },
+        "rating": { "type": "number", "description": "Average rating" },
+        "numReviews": { "type": "integer", "description": "Number of reviews" },
+        "vendorId": { "type": "string", "description": "UID of the vendor" },
+        "vendorName": { "type": "string", "description": "Name of the vendor's store" }
+      },
+      "required": ["name", "price", "category", "image", "stock"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Product category",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique identifier for the category" },
+        "name": { "type": "string", "description": "Category name" },
+        "icon": { "type": "string", "description": "Category icon name" }
+      },
+      "required": ["name"]
+    },
+    "CartItem": {
+      "title": "CartItem",
+      "description": "Item in a user's shopping cart",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "description": "Reference to the product" },
+        "quantity": { "type": "integer", "description": "Quantity of the product" },
+        "addedAt": { "type": "string", "format": "date-time", "description": "When the item was added to the cart" }
+      },
+      "required": ["productId", "quantity"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Reference to the user who placed the order" },
+        "userEmail": { "type": "string", "description": "Email of the user" },
+        "items": { "type": "array", "items": { "$ref": "CartItem" }, "description": "List of items in the order" },
+        "subtotal": { "type": "number", "description": "Subtotal before shipping" },
+        "shippingFee": { "type": "number", "description": "Shipping fee (10% for out-of-Addis < 20k)" },
+        "shippingType": { "type": "string", "enum": ["in-addis", "out-addis"], "description": "Shipping destination type" },
+        "city": { "type": "string", "description": "City for out-of-Addis shipping" },
+        "total": { "type": "number", "description": "Total order amount" },
+        "depositAmount": { "type": "number", "description": "Required deposit amount (10% for >100k)" },
+        "status": { "type": "string", "enum": ["pending", "verified", "shipped", "delivered", "cancelled", "refunded"], "description": "Order status" },
+        "paymentScreenshot": { "type": "string", "description": "Base64 or URL of payment screenshot" },
+        "isOriginalVerified": { "type": "boolean", "description": "Whether the product originality is verified" },
+        "verificationMessage": { "type": "string", "description": "Message from admin after verification" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Order placement timestamp" },
+        "shippedAt": { "type": "string", "format": "date-time", "description": "When the order was shipped" }
+      },
+      "required": ["userId", "items", "total", "status", "createdAt"]
+    },
+    "WishlistItem": {
+      "title": "WishlistItem",
+      "description": "Item in a user's wishlist",
+      "type": "object",
+      "properties": {
+        "addedAt": { "type": "string", "format": "date-time", "description": "When the item was added to the wishlist" }
+      },
+      "required": ["addedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles"
+    },
+    "/products/{productId}": {
+      "schema": "Product",
+      "description": "Available products"
+    },
+    "/categories/{categoryId}": {
+      "schema": "Category",
+      "description": "Product categories"
+    },
+    "/users/{userId}/cart/{cartItemId}": {
+      "schema": "CartItem",
+      "description": "User's shopping cart items"
+    },
+    "/users/{userId}/wishlist/{productId}": {
+      "schema": "WishlistItem",
+      "description": "User's wishlist items"
+    },
+    "/orders/{orderId}": {
+      "schema": "Order",
+      "description": "Customer orders"
+    }
+  }
+}
